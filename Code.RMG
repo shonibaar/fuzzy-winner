@@ -1,0 +1,189 @@
+# Bangladesh RMG Export Data Analysis (CS295 term project)
+
+
+# Libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+
+# (1) Loading the Dataset
+df = pd.read_csv(r"C:\bangladesh_rmg_2015_2026.csv")
+print(df.shape)
+
+# (2) Assigning Column Headers
+headers=["Year","Month","Product_Category",
+         "Trade_region","Country","RMG_Export_million_usd",
+         "Category_share%","Annual_RMG_million_usd","Annual_RMG_Growth%",
+        "Total_export_million_usd","RMG%_ofTotalExport","DataSource"]
+df.columns=headers
+
+
+# (3) Missing Values, Duplicates & Cleaning
+print("Any missing per column:\n", df.isna().any())
+print("Total missing:", int(df.isna().sum().sum()))
+
+print("Duplicated rows:", df.duplicated().sum())
+neg = df[df["RMG_Export_million_usd"] < 0]
+print("Negative values:", len(neg))
+print(neg[["Year", "Month", "Country", "Product_Category",
+           "RMG_Export_million_usd"]].to_string(index=False))
+
+
+# (4) Unit & Data Type Conversion
+df["RMG_Export_billion_usd"] = df["RMG_Export_million_usd"] / 1000
+cols = ["RMG_Export_million_usd", "RMG_Export_billion_usd"]
+print(df[cols].head().to_string(index=False))
+# Yearly export trend
+world = df[df["Country"] == "World"]
+yearly = world.groupby(["Year", "Product_Category"])["RMG_Export_billion_usd"].sum()
+yearly = yearly.unstack()
+yearly["RMG"] = yearly["Knit"] + yearly["Woven"]
+yearly["RMG_pct"] = world.groupby("Year")["RMG%_ofTotalExport"].first()
+print(yearly.round(2))
+
+
+# (5) Normalizing Features
+df["Export_norm"] = df["RMG_Export_million_usd"] / df["RMG_Export_million_usd"].max()
+df["Annual_RMG_norm"] = df["Annual_RMG_million_usd"] / df["Annual_RMG_million_usd"].max()
+df["Total_export_norm"] = df["Total_export_million_usd"] / df["Total_export_million_usd"].max()
+print(df[["Export_norm", "Annual_RMG_norm", "Total_export_norm"]].describe().round(3))
+
+# one row per country for 2024-25: knit, woven and total export (million USD)
+rows = df[df["Country"] != "World"]
+country = rows.pivot_table(index=["Country", "Trade_region"],
+                           columns="Product_Category",
+                           values="RMG_Export_million_usd", aggfunc="sum").reset_index()
+country["Total"] = country["Knit"] + country["Woven"]
+print("Country table dimension:", country.shape)
+print(country.head().round(2).to_string(index=False))
+
+
+# (6) Feature Binning
+group_names = ["Low", "Medium", "High"]
+
+edges = [0, 100,1000, country["Total"].max()]
+country["Total_binned"] = pd.cut(country["Total"], edges, labels=group_names, include_lowest=True)
+
+print(country[["Country", "Total", "Total_binned"]].head().round(2).to_string(index=False))
+print(country["Total_binned"].value_counts(sort=False))
+
+plt.hist(country["Total_binned"].sort_values())
+plt.title("Countries by export level, 2024-25")
+plt.xlabel("Export level (million USD)")
+plt.ylabel("Number of countries")
+plt.show()
+
+# (7) Box Plots & Scatter Plot
+# Box1
+plt.figure(figsize=(6, 4.5))
+plt.boxplot(country["Total"])
+plt.yscale("log")
+plt.xticks([1], ["43 countries"])
+plt.title("Total RMG export per country, 2024-25")
+plt.ylabel("Million USD (log scale)")
+plt.show()
+
+# Box2
+regions = ["EU", "Non-traditional", "North America"]
+data = []
+for r in regions:
+    region_totals = country[country["Trade_region"] == r]["Total"]
+    data.append(region_totals)
+
+plt.boxplot(data)
+plt.xticks([1, 2, 3], regions)
+plt.yscale("log")
+plt.title("Country export totals by trade region")
+plt.ylabel("Million USD (log scale)")
+plt.show()
+
+# Scatter
+plt.scatter(country["Knit"], country["Woven"])
+plt.xscale("log")
+plt.yscale("log")
+plt.title("Knit vs woven export, one point per country")
+plt.xlabel("Knit (million USD, log scale)")
+plt.ylabel("Woven (million USD, log scale)")
+plt.show()
+
+
+# (8) Five Number Summary
+s = country["Total"]
+q1, q3 = s.quantile(.25), s.quantile(.75)
+iqr = q3 - q1
+print("Maximum:", round(s.max(), 2), " Minimum:", round(s.min(), 2))
+print("Q1:", round(q1, 2), " Median:", round(s.median(), 2), " Q3:", round(q3, 2))
+print("IQR:", round(iqr, 2), " Upper limit:", round(q3 + 1.5 * iqr, 2))
+print("Mean:", round(s.mean(), 2), " Skewness:", round(s.skew(), 2))
+outlier = country[s > q3 + 1.5 * iqr].sort_values("Total", ascending=False)
+print("Number of outliers:", len(outlier))
+print(outlier[["Country", "Total"]].round(2).to_string(index=False))
+
+
+# (9) Grouping Data
+#  Average Knit and Woven by region
+print(country.groupby("Trade_region")[["Knit", "Woven"]].mean().round(2))
+
+#  Count, total sum and median by region
+print(country.groupby("Trade_region")["Total"].agg(["count", "sum", "median"]).round(2))
+
+#  Top 10 countries and their share
+top = country.sort_values("Total", ascending=False).head(10)
+print(top[["Country", "Total"]].round(2).to_string(index=False))
+
+share = (top["Total"].sum() / country["Total"].sum()) * 100
+print("Top 10 share (%):", round(share, 1))
+
+#  September woven consistency check (simple filters)
+sep_woven = rows[(rows["Month"] == "Sep") & (rows["Product_Category"] == "Woven")]["RMG_Export_million_usd"].sum()
+world_sep_woven = world[(world["Year"] == "2024-25") & (world["Month"] == "Sep") &
+    (world["Product_Category"] == "Woven")]["RMG_Export_million_usd"].sum()
+print("Sep woven % of world:", round((sep_woven / world_sep_woven) * 100, 1))
+
+#  Horizontal bar chart (reverse order so the largest is at the top)
+top_rev = top.iloc[::-1]
+plt.barh(top_rev["Country"], top_rev["Total"])
+plt.title("Top 10 destinations, 2024-25")
+plt.xlabel("Million USD (knit + woven)")
+plt.show()
+
+
+#  (10) Pivot Table
+data_pivot = country.groupby("Trade_region")[["Knit", "Woven"]].mean()
+print(data_pivot.round(2))
+multi = country.pivot_table(index="Trade_region", values=["Knit", "Woven"],
+                         aggfunc=["mean", "median"])
+print(multi.round(2))
+
+
+#  (11) Heatmap
+sns.heatmap(data_pivot, annot=True, fmt=".1f", cmap="RdBu")
+plt.title("Trade region vs product category")
+plt.show()
+
+months = ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+          "Jan", "Feb", "Mar", "Apr", "May", "Jun"]
+table = rows[rows["Country"].isin(top["Country"])].pivot_table(
+    index="Country", columns="Month", values="RMG_Export_million_usd", aggfunc="sum")
+table = table.loc[top["Country"], months]
+index = table.div(table.mean(axis=1), axis=0) * 100
+plt.figure(figsize=(9, 5))
+sns.heatmap(index, annot=True, fmt=".0f", cmap="RdBu", vmin=50, vmax=150)
+plt.title("When did each top-10 market buy more or less than usual?")
+plt.show()
+print("Month averages across the top 10 (%):")
+print(index.mean().round(0).astype(int).to_frame().T.to_string(index=False))
+
+# (12) Regression Plot
+x, y = country["Knit"], country["Woven"]
+sns.regplot(x=x, y=y)
+plt.ylim(0, )
+plt.title("Regression plot: woven on knit, one point per country")
+plt.xlabel("Knit (million USD)")
+plt.ylabel("Woven (million USD)")
+plt.show()
+slope, intercept = np.polyfit(x, y, 1)
+print("Slope =", round(slope, 3), " Intercept =", round(intercept, 2))
+print("R-squared =", round(np.corrcoef(x, y)[0, 1] ** 2, 3))
